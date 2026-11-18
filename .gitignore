@@ -1,0 +1,8 @@
+/imapprobe
+/email-bridge
+/start
+logs/
+*.db*
+*.yaml
+!example-config.yaml
+.idea

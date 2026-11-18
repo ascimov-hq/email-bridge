@@ -1,0 +1,17 @@
+# Displayname template for email contacts.
+# .Name is the display name from the mail headers, .Address is the email address.
+displayname_template: "{{ if .Name }}{{ .Name }}{{ else }}{{ .Address }}{{ end }}"
+# Per-folder sync mode: "idle" keeps a live IMAP connection for the folder,
+# a Go duration (minimum 30s) polls it at that interval. At most 5 folders may be idle.
+sync:
+    inbox: idle
+    sent: 60s
+    junk: 5m
+    archive: 15m
+    bin: 15m
+    gmail_all: 60s
+backfill:
+    # Number of newest mails fetched per folder on first sync.
+    max_initial_messages: 200
+# Maximum number of To recipients that join a thread room per mail.
+max_room_recipients: 50
