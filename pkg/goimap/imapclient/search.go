@@ -210,6 +210,9 @@ func writeSearchKey(enc *imapwire.Encoder, criteria *imap.SearchCriteria) {
 	for _, s := range criteria.Text {
 		encodeItem().Atom("TEXT").SP().String(s)
 	}
+	if criteria.GmailRaw != "" {
+		encodeItem().Atom("X-GM-RAW").SP().String(criteria.GmailRaw)
+	}
 
 	for _, flag := range criteria.Flag {
 		if k := flagSearchKey(flag); k != "" {
@@ -363,6 +366,9 @@ func readESearchResponse(dec *imapwire.Decoder) (tag string, data *imap.SearchDa
 }
 
 func searchCriteriaIsASCII(criteria *imap.SearchCriteria) bool {
+	if !isASCII(criteria.GmailRaw) {
+		return false
+	}
 	for _, kv := range criteria.Header {
 		if !isASCII(kv.Key) || !isASCII(kv.Value) {
 			return false

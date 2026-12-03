@@ -43,6 +43,7 @@ type Parsed struct {
 	HasDate     bool
 	InReplyTo   []string
 	References  []string
+	Signals     Signals
 	Text        string
 	HTML        string
 	Attachments []Attachment
@@ -123,6 +124,7 @@ func Parse(raw []byte) (*Parsed, error) {
 	}
 	p.InReplyTo = emailid.ParseMessageIDList(h.Get("In-Reply-To"))
 	p.References = emailid.ParseMessageIDList(h.Get("References"))
+	p.Signals = parseSignals(h)
 
 	var textParts, htmlParts []string
 	for {
@@ -173,6 +175,7 @@ func Parse(raw []byte) (*Parsed, error) {
 	}
 	p.Text = strings.Join(textParts, "\n")
 	p.HTML = strings.Join(htmlParts, "\n")
+	p.Signals.SchemaTypes = SchemaTypes(p.HTML)
 	return p, nil
 }
 

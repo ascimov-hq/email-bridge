@@ -116,3 +116,56 @@ func TestReplyAllAndCompose(t *testing.T) {
 		t.Fatalf("recipients %v", out.Recipients())
 	}
 }
+
+func TestParseSignals(t *testing.T) {
+	raw := "From: news@shop.com\r\n" +
+		"To: me@example.org\r\n" +
+		"Subject: Sale\r\n" +
+		"Message-ID: <s1@shop.com>\r\n" +
+		"List-Unsubscribe: <mailto:u@shop.com>\r\n" +
+		"List-Id: <deals.shop.com>\r\n" +
+		"Precedence: Bulk\r\n" +
+		"X-MC-User: abc\r\n" +
+		"\r\n" +
+		"hi\r\n"
+	p, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := p.Signals
+	if s.ListID != "<deals.shop.com>" || s.ListUnsubscribe == "" || s.Precedence != "bulk" || !s.BulkPlatform {
+		t.Fatalf("signals = %+v", s)
+	}
+	if !s.Bulk() || s.Automated() {
+		t.Fatalf("Bulk=%v Automated=%v", s.Bulk(), s.Automated())
+	}
+	plain, err := Parse([]byte("From: a@b.c\r\nTo: d@e.f\r\nSubject: x\r\nMessage-ID: <p@b.c>\r\n\r\nhi\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Signals.Bulk() || plain.Signals.Automated() {
+		t.Fatalf("plain signals = %+v", plain.Signals)
+	}
+}
+
+func TestSchemaTypes(t *testing.T) {
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{"jsonld object", `<html><head><script type="application/ld+json">{"@context":"http://schema.org","@type":"Order","orderNumber":"1"}</script></head></html>`, "Order"},
+		{"jsonld graph", `<script type="application/ld+json">{"@graph":[{"@type":"ParcelDelivery"},{"@type":["Invoice","Thing"]}]}</script>`, "Invoice,ParcelDelivery,Thing"},
+		{"microdata", `<div itemscope itemtype="http://schema.org/EmailMessage"><div itemprop="action" itemscope itemtype="//schema.org/ViewAction"></div></div>`, "EmailMessage,ViewAction"},
+		{"unquoted microdata", `<div itemscope itemtype=https://schema.org/EmailMessage></div>`, "EmailMessage"},
+		{"none", `<p>hello</p>`, ""},
+		{"broken json", `<script type="application/ld+json">{not json</script>`, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := strings.Join(SchemaTypes(tc.html), ","); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

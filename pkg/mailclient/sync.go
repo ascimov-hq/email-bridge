@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/ascimov-hq/email/pkg/goimap"
 	"github.com/ascimov-hq/email/pkg/goimap/imapclient"
 )
@@ -26,17 +28,18 @@ type Event interface {
 }
 
 type EventNew struct {
-	Role         Role
-	UIDValidity  uint32
-	UID          imap.UID
-	Flags        []imap.Flag
-	MessageID    string
-	HeaderFrom   string
-	HeaderDate   string
-	GmailMsgID   uint64
-	GmailLabels  []string
-	InternalDate time.Time
-	Raw          []byte
+	Role          Role
+	UIDValidity   uint32
+	UID           imap.UID
+	Flags         []imap.Flag
+	MessageID     string
+	HeaderFrom    string
+	HeaderDate    string
+	GmailMsgID    uint64
+	GmailLabels   []string
+	GmailCategory imap.GmailCategory
+	InternalDate  time.Time
+	Raw           []byte
 }
 
 type EventFlags struct {
@@ -173,6 +176,15 @@ var messageIDSection = &imap.FetchItemBodySection{
 	HeaderFields: []string{"Message-ID", "From", "Date"},
 }
 
+func (s *folderSyncer) gmailCategories(ctx context.Context, c *imapclient.Client, uids []imap.UID) map[imap.UID]imap.GmailCategory {
+	tabs, err := c.GmailCategories(uids)
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("Gmail category search failed, falling back to header rules")
+		return nil
+	}
+	return tabs
+}
+
 func (s *folderSyncer) fetchNew(ctx context.Context, c *imapclient.Client, f *Folder, uidValidity uint32, uids []imap.UID) error {
 	gmail := s.a.isGmail()
 	opts := &imap.FetchOptions{
@@ -186,6 +198,10 @@ func (s *folderSyncer) fetchNew(ctx context.Context, c *imapclient.Client, f *Fo
 	heads, err := c.Fetch(imap.UIDSetNum(uids...), opts).Collect()
 	if err != nil {
 		return err
+	}
+	var tabs map[imap.UID]imap.GmailCategory
+	if gmail && (f.Role == RoleInbox || f.Role == RoleAll) {
+		tabs = s.gmailCategories(ctx, c, uids)
 	}
 	var needBody []imap.UID
 	events := make(map[imap.UID]*EventNew, len(heads))
@@ -202,6 +218,9 @@ func (s *folderSyncer) fetchNew(ctx context.Context, c *imapclient.Client, f *Fo
 			GmailMsgID:   h.GmailMsgID,
 			GmailLabels:  h.GmailLabels,
 			InternalDate: h.InternalDate,
+		}
+		if tabs != nil {
+			evt.GmailCategory = tabs[h.UID]
 		}
 		events[h.UID] = evt
 		known, err := s.store.HasMessage(ctx, evt)

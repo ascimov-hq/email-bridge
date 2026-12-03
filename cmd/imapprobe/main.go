@@ -63,6 +63,11 @@ commands:
   caps                     capabilities before and after login, special-use folders, STATUS of every folder
   idle [folder...]         IDLE on each folder (default: INBOX and the \All folder if present) and print every push
   labels [folder] [count]  UID, flags, Gmail labels and modseq of the newest messages (default: INBOX 10)
+  categories [folder]      Gmail tabs via UID SEARCH X-GM-RAW "category:...", counts per tab, then X-GM-LABELS of the newest hits (default: INBOX)
+  classify [folder] [shown] [newest]  run pkg/mailcat on the headers of the newest messages (default 500, 0 = all) and compare with Gmail's tabs; prints a matrix and the newest "shown" disagreements (default 25, -1 = every message)
+  dump <folder> <dir> [newest]  save raw .eml files, Gmail tab index and Sent contacts into <dir> for offline work (folder may be a special-use name like \\Trash; PROBE_MAX_MB skips bigger messages, default 10; reruns skip files already saved)
+  classify-dir <dir> [shown]    run pkg/mailcat on a saved dump with no network access
+  gmsearch <folder> <query>  count messages matching a Gmail search query (X-GM-RAW)
   sendtest                 send one mail to yourself over SMTP, then look for it in Sent, INBOX and \All
 
 environment:
@@ -76,6 +81,13 @@ func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+	if os.Args[1] == "classify-dir" {
+		if err := runClassifyDir(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -92,6 +104,14 @@ func main() {
 		err = runIdle(ctx, cfg, os.Args[2:])
 	case "labels":
 		err = runLabels(cfg, os.Args[2:])
+	case "categories":
+		err = runCategories(cfg, os.Args[2:])
+	case "gmsearch":
+		err = runGmSearch(cfg, os.Args[2:])
+	case "dump":
+		err = runDump(cfg, os.Args[2:])
+	case "classify":
+		err = runClassify(cfg, os.Args[2:])
 	case "sendtest":
 		err = runSendTest(ctx, cfg)
 	default:
@@ -448,6 +468,91 @@ func runLabels(cfg *config, args []string) error {
 	}
 	cn.verbose = true
 	_, err = cn.cmd("FETCH %d:%d (%s)", max(1, exists-count+1), exists, items)
+	return err
+}
+
+func runCategories(cfg *config, args []string) error {
+	name := "INBOX"
+	if len(args) > 0 {
+		name = args[0]
+	}
+	cn, err := connect(cfg, "categories", false)
+	if err != nil {
+		return err
+	}
+	defer cn.logout()
+	if !cn.caps["X-GM-EXT-1"] {
+		return errors.New("server has no X-GM-EXT-1, not a Gmail IMAP endpoint")
+	}
+	if _, err := cn.cmd("EXAMINE %s", quote(name)); err != nil {
+		return fmt.Errorf("EXAMINE: %w", err)
+	}
+	byUID := map[uint64]string{}
+	tabUIDs := map[uint64]int{}
+	var primarySearch []string
+	for _, cat := range []string{"primary", "social", "promotions", "updates", "forums"} {
+		lines, err := cn.cmd("UID SEARCH X-GM-RAW %s", quote("category:"+cat))
+		if err != nil {
+			fmt.Printf("%-11s error: %v\n", cat, err)
+			continue
+		}
+		uids := parseSearch(lines)
+		fmt.Printf("%-11s %d\n", cat, len(uids))
+		if cat == "primary" {
+			primarySearch = uids
+		}
+		for _, u := range uids {
+			n, _ := strconv.ParseUint(u, 10, 64)
+			if cat != "primary" {
+				tabUIDs[n]++
+			}
+			if prev, dup := byUID[n]; dup {
+				byUID[n] = prev + "+" + cat
+			} else {
+				byUID[n] = cat
+			}
+		}
+	}
+	lines, err := cn.cmd("UID SEARCH ALL")
+	if err != nil {
+		return fmt.Errorf("SEARCH ALL: %w", err)
+	}
+	everything := parseSearch(lines)
+	remainder, multi := 0, 0
+	for _, u := range everything {
+		n, _ := strconv.ParseUint(u, 10, 64)
+		switch c := tabUIDs[n]; {
+		case c == 0:
+			remainder++
+		case c > 1:
+			multi++
+		}
+	}
+	fmt.Printf("\nfolder total        %d\n", len(everything))
+	fmt.Printf("in a non-primary tab %d\n", len(tabUIDs))
+	fmt.Printf("in 2+ non-primary    %d\n", multi)
+	fmt.Printf("remainder (primary)  %d\n", remainder)
+	fmt.Printf("primary search hits  %d\n", len(primarySearch))
+	all := make([]uint64, 0, len(byUID))
+	for u := range byUID {
+		all = append(all, u)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i] > all[j] })
+	if len(all) > 10 {
+		all = all[:10]
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	set := make([]string, len(all))
+	fmt.Println("\nnewest hits (uid -> searched category):")
+	for i, u := range all {
+		set[i] = strconv.FormatUint(u, 10)
+		fmt.Printf("  %d -> %s\n", u, byUID[u])
+	}
+	fmt.Println("\nX-GM-LABELS for the same messages:")
+	cn.verbose = true
+	_, err = cn.cmd("UID FETCH %s (X-GM-LABELS)", strings.Join(set, ","))
 	return err
 }
 

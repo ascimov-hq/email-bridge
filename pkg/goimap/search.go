@@ -49,6 +49,8 @@ type SearchCriteria struct {
 	Body   []string
 	Text   []string
 
+	GmailRaw string
+
 	Flag    []Flag
 	NotFlag []Flag
 
@@ -74,6 +76,13 @@ func (criteria *SearchCriteria) And(other *SearchCriteria) {
 	criteria.Header = append(criteria.Header, other.Header...)
 	criteria.Body = append(criteria.Body, other.Body...)
 	criteria.Text = append(criteria.Text, other.Text...)
+	switch {
+	case other.GmailRaw == "":
+	case criteria.GmailRaw == "":
+		criteria.GmailRaw = other.GmailRaw
+	default:
+		criteria.GmailRaw += " " + other.GmailRaw
+	}
 
 	criteria.Flag = append(criteria.Flag, other.Flag...)
 	criteria.NotFlag = append(criteria.NotFlag, other.NotFlag...)

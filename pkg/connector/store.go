@@ -23,6 +23,7 @@ import (
 	"github.com/ascimov-hq/email/pkg/connector/emaildb"
 	"github.com/ascimov-hq/email/pkg/emailid"
 	"github.com/ascimov-hq/email/pkg/goimap"
+	"github.com/ascimov-hq/email/pkg/mailcat"
 	"github.com/ascimov-hq/email/pkg/mailclient"
 	"github.com/ascimov-hq/email/pkg/msgconv"
 )
@@ -261,7 +262,7 @@ func (ec *EmailClient) handleNew(ctx context.Context, evt *mailclient.EventNew) 
 		root = string(msgID)
 	}
 	key := emailid.ThreadPortalKey(ec.login.ID, root)
-	if err := ec.bridgeMail(ctx, key, root, msgID, parsed, space, hasFlag(evt.Flags, imap.FlagSeen)); err != nil {
+	if err := ec.bridgeMail(ctx, key, root, msgID, parsed, space, hasFlag(evt.Flags, imap.FlagSeen), mailcat.Category(evt.GmailCategory)); err != nil {
 		return err
 	}
 	if err := ec.putUID(ctx, evt, msgID, space); err != nil {
@@ -351,7 +352,7 @@ func (ec *EmailClient) threadJoinRule(ctx context.Context) *event.JoinRulesEvent
 	return rule
 }
 
-func (ec *EmailClient) bridgeMail(ctx context.Context, key networkid.PortalKey, root string, msgID networkid.MessageID, p *msgconv.Parsed, space mailclient.Role, seen bool) error {
+func (ec *EmailClient) bridgeMail(ctx context.Context, key networkid.PortalKey, root string, msgID networkid.MessageID, p *msgconv.Parsed, space mailclient.Role, seen bool, provider mailcat.Category) error {
 	portal, err := ec.main.Bridge.GetPortalByKey(ctx, key)
 	if err != nil {
 		return err
@@ -428,9 +429,11 @@ func (ec *EmailClient) bridgeMail(ctx context.Context, key networkid.PortalKey, 
 			CreatePortal: true,
 			Timestamp:    p.Date,
 		},
-		ID:                 msgID,
-		Data:               p,
-		ConvertMessageFunc: ec.convertMail,
+		ID:   msgID,
+		Data: p,
+		ConvertMessageFunc: func(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, p *msgconv.Parsed) (*bridgev2.ConvertedMessage, error) {
+			return ec.convertMail(ctx, portal, intent, p, provider)
+		},
 	})
 	if !res.Success && !res.Ignored {
 		if permanentMatrixError(res.Error) {

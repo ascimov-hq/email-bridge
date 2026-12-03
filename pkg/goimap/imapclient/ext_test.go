@@ -23,7 +23,8 @@ func runScript(t *testing.T, greeting string, steps []scriptStep) *Client {
 		defer serverConn.Close()
 		w := bufio.NewWriter(serverConn)
 		r := bufio.NewReader(serverConn)
-		w.WriteString(greeting + "\r\n")
+		w.WriteString(greeting)
+		w.WriteString("\r\n")
 		w.Flush()
 		for _, step := range steps {
 			line, err := r.ReadString('\n')
@@ -38,7 +39,8 @@ func runScript(t *testing.T, greeting string, steps []scriptStep) *Client {
 				return
 			}
 			for _, reply := range step.replies {
-				w.WriteString(strings.ReplaceAll(reply, "TAG", tag) + "\r\n")
+				w.WriteString(strings.ReplaceAll(reply, "TAG", tag))
+				w.WriteString("\r\n")
 			}
 			w.Flush()
 		}
@@ -129,6 +131,70 @@ func TestFetchGmailAndUnknown(t *testing.T) {
 	}
 	if got := cmd.Vanished().String(); got != "3:4" {
 		t.Fatalf("vanished = %q", got)
+	}
+}
+
+func TestSearchGmailRaw(t *testing.T) {
+	c := runScript(t, "* OK [CAPABILITY IMAP4rev1 X-GM-EXT-1] hi", []scriptStep{
+		{
+			expect: `UID SEARCH UID 5:9 X-GM-RAW "category:social"`,
+			replies: []string{
+				"* SEARCH 6 8",
+				"TAG OK done",
+			},
+		},
+	})
+	var set imap.UIDSet
+	set.AddRange(5, 9)
+	data, err := c.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{set}, GmailRaw: "category:social"}, nil).Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uids := data.AllUIDs()
+	if len(uids) != 2 || uids[0] != 6 || uids[1] != 8 {
+		t.Fatalf("uids = %v", uids)
+	}
+}
+
+func TestGmailCategories(t *testing.T) {
+	c := runScript(t, "* OK [CAPABILITY IMAP4rev1 X-GM-EXT-1] hi", []scriptStep{
+		{expect: `UID SEARCH UID 4,6,9 X-GM-RAW "category:updates"`, replies: []string{"* SEARCH 6", "TAG OK done"}},
+		{expect: `UID SEARCH UID 4,9 X-GM-RAW "category:social"`, replies: []string{"* SEARCH 4", "TAG OK done"}},
+		{expect: `UID SEARCH UID 9 X-GM-RAW "category:promotions"`, replies: []string{"* SEARCH", "TAG OK done"}},
+		{expect: `UID SEARCH UID 9 X-GM-RAW "category:forums"`, replies: []string{"* SEARCH", "TAG OK done"}},
+	})
+	got, err := c.GmailCategories([]imap.UID{4, 6, 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[imap.UID]imap.GmailCategory{4: imap.GmailCategorySocial, 6: imap.GmailCategoryUpdates, 9: imap.GmailCategoryPrimary}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for uid, cat := range want {
+		if got[uid] != cat {
+			t.Fatalf("uid %d: got %q, want %q", uid, got[uid], cat)
+		}
+	}
+}
+
+func TestGmailCategoriesStopsEarly(t *testing.T) {
+	c := runScript(t, "* OK [CAPABILITY IMAP4rev1 X-GM-EXT-1] hi", []scriptStep{
+		{expect: `UID SEARCH UID 7 X-GM-RAW "category:updates"`, replies: []string{"* SEARCH 7", "TAG OK done"}},
+	})
+	got, err := c.GmailCategories([]imap.UID{7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[7] != imap.GmailCategoryUpdates {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestGmailCategoriesNeedsExtension(t *testing.T) {
+	c := runScript(t, "* OK [CAPABILITY IMAP4rev1] hi", nil)
+	if _, err := c.GmailCategories([]imap.UID{1}); err == nil {
+		t.Fatal("expected an error without X-GM-EXT-1")
 	}
 }
 

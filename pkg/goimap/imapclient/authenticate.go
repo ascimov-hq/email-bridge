@@ -77,7 +77,10 @@ type authenticateCommand struct {
 
 func (c *Client) writeSASLResp(resp []byte) error {
 	respStr := internal.EncodeSASL(resp)
-	if _, err := c.bw.WriteString(respStr + "\r\n"); err != nil {
+	if _, err := c.bw.WriteString(respStr); err != nil {
+		return err
+	}
+	if _, err := c.bw.WriteString("\r\n"); err != nil {
 		return err
 	}
 	if err := c.bw.Flush(); err != nil {

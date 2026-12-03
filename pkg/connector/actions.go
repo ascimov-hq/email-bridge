@@ -429,7 +429,7 @@ func (ec *EmailClient) SendAndPost(ctx context.Context, out *msgconv.Outgoing) (
 	root := p.RootMessageID()
 	key := emailid.ThreadPortalKey(ec.login.ID, root)
 	msgID := emailid.MakeMessageID(ec.login.ID, out.MessageID)
-	if err := ec.bridgeMail(ctx, key, root, msgID, p, mailclient.RoleSent, true); err != nil {
+	if err := ec.bridgeMail(ctx, key, root, msgID, p, mailclient.RoleSent, true, ""); err != nil {
 		return nil, fmt.Errorf("the mail was sent, but bridging it failed: %w", err)
 	}
 	if err := ec.recordSent(ctx, msgID, res); err != nil {

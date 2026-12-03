@@ -146,7 +146,10 @@ func (cn *conn) next(d time.Duration) (string, error) {
 }
 
 func (cn *conn) send(line string) error {
-	if _, err := cn.w.WriteString(line + "\r\n"); err != nil {
+	if _, err := cn.w.WriteString(line); err != nil {
+		return err
+	}
+	if _, err := cn.w.WriteString("\r\n"); err != nil {
 		return err
 	}
 	return cn.w.Flush()

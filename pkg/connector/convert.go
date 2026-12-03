@@ -16,6 +16,7 @@ import (
 	"maunium.net/go/mautrix/id"
 
 	"github.com/ascimov-hq/email/pkg/emailid"
+	"github.com/ascimov-hq/email/pkg/mailcat"
 	"github.com/ascimov-hq/email/pkg/msgconv"
 )
 
@@ -150,7 +151,7 @@ func (ec *EmailClient) mailMetadata(p *msgconv.Parsed, gmailMsgID uint64) *Messa
 	}
 }
 
-func (ec *EmailClient) convertMail(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, p *msgconv.Parsed) (*bridgev2.ConvertedMessage, error) {
+func (ec *EmailClient) convertMail(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, p *msgconv.Parsed, provider mailcat.Category) (*bridgev2.ConvertedMessage, error) {
 	log := zerolog.Ctx(ctx)
 	fullText := p.Text
 	if strings.TrimSpace(fullText) == "" && p.HTML != "" {
@@ -186,6 +187,8 @@ func (ec *EmailClient) convertMail(ctx context.Context, portal *bridgev2.Portal,
 		}
 		extra[fieldPrefix+field.name] = shown
 	}
+	fromSelf := p.From != nil && ec.self.Matches(p.From.Address)
+	extra[fieldPrefix+"category"] = string(categoryFor(p, fromSelf, provider))
 	if p.From != nil {
 		extra[fieldPrefix+"from"] = ec.recipientFields([]msgconv.Address{*p.From})[0]
 	}
