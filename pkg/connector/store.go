@@ -41,25 +41,50 @@ func (ec *EmailClient) FolderState(ctx context.Context, role mailclient.Role) (m
 
 func (ec *EmailClient) SaveFolderState(ctx context.Context, role mailclient.Role, state mailclient.FolderState) error {
 	ec.metaLock.Lock()
-	defer ec.metaLock.Unlock()
-	meta := ec.meta()
-	fm := meta.Folders[role]
+	fm := ec.meta().Folders[role]
 	if fm == nil {
+		ec.metaLock.Unlock()
 		return nil
 	}
-	finished := ec.firstSync[role] && state.UIDNext != 0
-	if finished {
+	if ec.firstSync[role] && state.UIDNext != 0 && ec.staging.active {
+		ec.staging.held[role] = state
 		delete(ec.firstSync, role)
+		if len(ec.firstSync) > 0 {
+			ec.metaLock.Unlock()
+			return nil
+		}
+		held := ec.staging.held
+		ec.metaLock.Unlock()
+		if err := ec.flushStaged(ctx); err != nil {
+			return err
+		}
+		ec.metaLock.Lock()
+		defer ec.metaLock.Unlock()
+		for r, st := range held {
+			if f := ec.meta().Folders[r]; f != nil {
+				f.State = st
+			}
+		}
+		if err := ec.login.Save(ctx); err != nil {
+			return err
+		}
+		if len(ec.catchUp) == 0 {
+			ec.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
+		}
+		return nil
 	}
-	done := finished && len(ec.firstSync) == 0
+	defer ec.metaLock.Unlock()
 	if fm.State != state {
 		fm.State = state
 		if err := ec.login.Save(ctx); err != nil {
 			return err
 		}
 	}
-	if done {
-		ec.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
+	if ec.catchUp[role] {
+		delete(ec.catchUp, role)
+		if len(ec.catchUp) == 0 && len(ec.firstSync) == 0 {
+			ec.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
+		}
 	}
 	return nil
 }
@@ -231,6 +256,9 @@ func (ec *EmailClient) handleNew(ctx context.Context, evt *mailclient.EventNew) 
 	if !parsed.HasDate {
 		parsed.Date = evt.InternalDate
 	}
+	if ec.stageDuplicate(parsed.MessageID, evt, space) {
+		return nil
+	}
 	existing, err := ec.findExisting(ctx, parsed.MessageID, evt.GmailMsgID, evt.HeaderFrom, evt.HeaderDate)
 	if err != nil {
 		return err
@@ -262,6 +290,10 @@ func (ec *EmailClient) handleNew(ctx context.Context, evt *mailclient.EventNew) 
 		root = string(msgID)
 	}
 	key := emailid.ThreadPortalKey(ec.login.ID, root)
+	staged := &stagedMail{msgID: msgID, parsed: parsed, provider: mailcat.Category(evt.GmailCategory), root: root, key: key, seen: hasFlag(evt.Flags, imap.FlagSeen)}
+	if ec.stageMail(staged, evt, space) {
+		return nil
+	}
 	if err := ec.bridgeMail(ctx, key, root, msgID, parsed, space, hasFlag(evt.Flags, imap.FlagSeen), mailcat.Category(evt.GmailCategory)); err != nil {
 		return err
 	}
@@ -324,16 +356,18 @@ func (ec *EmailClient) memberFor(a msgconv.Address) bridgev2.ChatMember {
 	}
 }
 
-func (ec *EmailClient) threadMembers(p *msgconv.Parsed) *bridgev2.ChatMemberList {
+func (ec *EmailClient) threadMembers(all ...*msgconv.Parsed) *bridgev2.ChatMemberList {
 	members := bridgev2.ChatMemberMap{}.Set(ec.selfMember())
-	if p.From != nil {
-		members = members.Set(ec.memberFor(*p.From))
-	}
-	for i, a := range p.To {
-		if i >= ec.main.Config.MaxRoomRecipients {
-			break
+	for _, p := range all {
+		if p.From != nil {
+			members = members.Set(ec.memberFor(*p.From))
 		}
-		members = members.Set(ec.memberFor(a))
+		for i, a := range p.To {
+			if i >= ec.main.Config.MaxRoomRecipients {
+				break
+			}
+			members = members.Set(ec.memberFor(a))
+		}
 	}
 	return &bridgev2.ChatMemberList{MemberMap: members}
 }
@@ -362,24 +396,7 @@ func (ec *EmailClient) bridgeMail(ctx context.Context, key networkid.PortalKey, 
 	meta := portal.Metadata.(*PortalMetadata)
 	sender := ec.senderFor(p.From)
 	if portal.MXID == "" {
-		parentID := emailid.FolderPortalID(string(space))
-		info := &bridgev2.ChatInfo{
-			Members:  members,
-			ParentID: &parentID,
-			JoinRule: ec.threadJoinRule(ctx),
-			ExtraUpdates: func(ctx context.Context, portal *bridgev2.Portal) bool {
-				m := portal.Metadata.(*PortalMetadata)
-				m.RootMessageID = root
-				if isRoot || m.Subject == "" {
-					m.Subject = p.Subject
-				}
-				m.HasRoot = m.HasRoot || isRoot
-				return true
-			},
-		}
-		if p.Subject != "" {
-			info.Name = ptr.Ptr(p.Subject)
-		}
+		info := ec.threadInfo(ctx, root, space, p, []*msgconv.Parsed{p})
 		res := ec.login.QueueRemoteEvent(&simplevent.ChatResync{
 			EventMeta: simplevent.EventMeta{
 				Type:         bridgev2.RemoteEventChatResync,
