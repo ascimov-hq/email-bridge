@@ -23,7 +23,6 @@ type EmailClient struct {
 
 	metaLock  sync.Mutex
 	firstSync map[mailclient.Role]bool
-	catchUp   map[mailclient.Role]bool
 	staging   stagingState
 	cancel    context.CancelFunc
 	stopped   chan struct{}
@@ -124,7 +123,6 @@ func (ec *EmailClient) markFirstSyncs() bool {
 	ec.metaLock.Lock()
 	defer ec.metaLock.Unlock()
 	ec.firstSync = map[mailclient.Role]bool{}
-	ec.catchUp = map[mailclient.Role]bool{}
 	for _, role := range mailclient.SyncedRoles {
 		if ec.account.Folders[role] == nil {
 			continue
@@ -134,12 +132,10 @@ func (ec *EmailClient) markFirstSyncs() bool {
 		}
 		if fm := ec.meta().Folders[role]; fm != nil && fm.State.UIDNext == 0 {
 			ec.firstSync[role] = true
-		} else if fm != nil {
-			ec.catchUp[role] = true
 		}
 	}
 	ec.staging = newStagingState(len(ec.firstSync) > 0)
-	return len(ec.firstSync) > 0 || len(ec.catchUp) > 0
+	return len(ec.firstSync) > 0
 }
 
 func (ec *EmailClient) badCredentials(err error) {

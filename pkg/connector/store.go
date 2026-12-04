@@ -68,9 +68,7 @@ func (ec *EmailClient) SaveFolderState(ctx context.Context, role mailclient.Role
 		if err := ec.login.Save(ctx); err != nil {
 			return err
 		}
-		if len(ec.catchUp) == 0 {
-			ec.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
-		}
+		ec.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 		return nil
 	}
 	defer ec.metaLock.Unlock()
@@ -78,12 +76,6 @@ func (ec *EmailClient) SaveFolderState(ctx context.Context, role mailclient.Role
 		fm.State = state
 		if err := ec.login.Save(ctx); err != nil {
 			return err
-		}
-	}
-	if ec.catchUp[role] {
-		delete(ec.catchUp, role)
-		if len(ec.catchUp) == 0 && len(ec.firstSync) == 0 {
-			ec.login.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 		}
 	}
 	return nil
