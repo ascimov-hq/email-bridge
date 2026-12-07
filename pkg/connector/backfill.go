@@ -197,7 +197,7 @@ func (ec *EmailClient) FetchMessages(ctx context.Context, params bridgev2.FetchM
 		if !ok {
 			continue
 		}
-		converted, err := ec.convertMail(ctx, params.Portal, intent, m.parsed, m.provider)
+		converted, err := ec.convertMail(ctx, params.Portal, intent, m.parsed, m.provider, m.msgID)
 		if err != nil {
 			return nil, err
 		}

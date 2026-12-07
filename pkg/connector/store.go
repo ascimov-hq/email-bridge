@@ -441,7 +441,7 @@ func (ec *EmailClient) bridgeMail(ctx context.Context, key networkid.PortalKey, 
 		ID:   msgID,
 		Data: p,
 		ConvertMessageFunc: func(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, p *msgconv.Parsed) (*bridgev2.ConvertedMessage, error) {
-			return ec.convertMail(ctx, portal, intent, p, provider)
+			return ec.convertMail(ctx, portal, intent, p, provider, msgID)
 		},
 	})
 	if !res.Success && !res.Ignored {

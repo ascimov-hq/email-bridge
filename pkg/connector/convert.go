@@ -151,7 +151,7 @@ func (ec *EmailClient) mailMetadata(p *msgconv.Parsed, gmailMsgID uint64) *Messa
 	}
 }
 
-func (ec *EmailClient) convertMail(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, p *msgconv.Parsed, provider mailcat.Category) (*bridgev2.ConvertedMessage, error) {
+func (ec *EmailClient) convertMail(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, p *msgconv.Parsed, provider mailcat.Category, msgID networkid.MessageID) (*bridgev2.ConvertedMessage, error) {
 	log := zerolog.Ctx(ctx)
 	fullText := p.Text
 	if strings.TrimSpace(fullText) == "" && p.HTML != "" {
@@ -167,6 +167,7 @@ func (ec *EmailClient) convertMail(ctx context.Context, portal *bridgev2.Portal,
 	replyTo := ec.recipientFields(p.ReplyTo)
 	extra := map[string]any{
 		fieldPrefix + "message_id":  p.MessageID,
+		fieldPrefix + "key":         string(msgID),
 		fieldPrefix + "subject":     p.Subject,
 		fieldPrefix + "date":        p.Date.UnixMilli(),
 		fieldPrefix + "received_as": ec.self.ReceivedAs(append(append([]string{}, p.DeliveredTo...), addrStrings(append(p.To, p.Cc...))...)...),
@@ -275,7 +276,7 @@ func (ec *EmailClient) convertMail(ctx context.Context, portal *bridgev2.Portal,
 		} else {
 			attContent.URL = url
 		}
-		attExtra := map[string]any{fieldPrefix + "attachment": true}
+		attExtra := map[string]any{fieldPrefix + "attachment": true, fieldPrefix + "attachment_of": string(msgID)}
 		if att.ContentID != "" {
 			attExtra[fieldPrefix+"content_id"] = att.ContentID
 		}
